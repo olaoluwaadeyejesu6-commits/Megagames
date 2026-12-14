@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0b0d13">
+    <meta name="description" content="Discover and play a handpicked collection of free, original browser games on MegaPlay.">
+    <title>MegaPlay — Play something great</title>
+    <link rel="stylesheet" href="/styles.css?v=1">
+    <script src="/app.js?v=1" type="module"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar">
+        <a class="brand" href="/" aria-label="MegaPlay home">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span>Mega<span class="brand-light">Play</span></span>
+        </a>
+        <div class="side-label">MENU</div>
+        <nav class="primary-nav" aria-label="Main navigation">
+          <button class="nav-link active" data-view="home"><span class="nav-icon">⌂</span>Home</button>
+          <button class="nav-link" data-view="discover"><span class="nav-icon">⌕</span>Discover</button>
+          <button class="nav-link" data-view="favorites"><span class="nav-icon">♡</span>My favorites</button>
+          <button class="nav-link" data-view="recent"><span class="nav-icon">◷</span>Recently played</button>
+        </nav>
+        <div class="side-divider"></div>
+        <div class="side-label category-heading">CATEGORIES <span>18</span></div>
+        <nav class="category-nav" id="category-nav" aria-label="Game categories"></nav>
+        <div class="sidebar-bottom">
+          <div class="sidebar-promo">
+            <span class="promo-spark">✦</span>
+            <strong>Good games.<br>Zero downloads.</strong>
+            <span>All free. All in your browser.</span>
+          </div>
+          <button class="nav-link profile-shortcut" id="profile-shortcut"><span class="nav-icon">◉</span><span id="profile-shortcut-label">Your profile</span><span class="nav-arrow">›</span></button>
+        </div>
+      </aside>
+
+      <div class="main-column">
+        <header class="topbar">
+          <button class="icon-button mobile-menu" id="mobile-menu" aria-label="Open menu">☰</button>
+          <div class="breadcrumb"><span>Explore</span><span class="breadcrumb-slash">/</span><strong id="breadcrumb-current">Home</strong></div>
+          <label class="search-box">
+            <span aria-hidden="true">⌕</span>
+            <input id="search-input" type="search" placeholder="Search games..." autocomplete="off" aria-label="Search games">
+            <kbd>⌘ K</kbd>
+          </label>
+          <button class="signin-button" id="account-button"><span class="account-avatar" id="account-avatar">↗</span><span id="account-label">Sign in</span></button>
+        </header>
+
+        <main id="main-content" tabindex="-1">
+          <div class="loading-state"><span class="loader"></span><span>Loading your next favorite...</span></div>
+        </main>
+        <footer class="site-footer">
+          <span>© 2026 MegaPlay</span>
+          <span>Made for little breaks and big wins.</span>
+          <span><span class="status-dot"></span> All games are free to play</span>
+        </footer>
+      </div>
+      <div class="sidebar-scrim" id="sidebar-scrim"></div>
+    </div>
+
+    <dialog class="game-dialog" id="game-dialog" aria-labelledby="game-title">
+      <div class="dialog-frame game-frame">
+        <div class="game-dialog-top">
+          <div class="game-dialog-title">
+            <button class="icon-button back-button" id="close-game" aria-label="Close game">←</button>
+            <div><span class="eyebrow" id="game-category-label">MEGAPLAY ORIGINAL</span><h2 id="game-title">Game</h2></div>
+          </div>
+          <div class="game-toolbar">
+            <button class="icon-button toolbar-favorite" id="game-favorite" aria-label="Add to favorites">♡</button>
+            <button class="icon-button" id="fullscreen-button" aria-label="Enter fullscreen">⛶</button>
+          </div>
+        </div>
+        <div class="game-stage" id="game-stage"></div>
+        <div class="game-dialog-bottom">
+          <div class="game-bottom-description"><span class="status-dot"></span><span id="game-description-label">Ready when you are</span></div>
+          <div class="rating-control" id="rating-control"><span>Rate this game</span><div id="rating-stars" aria-label="Rate this game"></div></div>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog class="account-dialog" id="account-dialog" aria-labelledby="account-dialog-title">
+      <div class="dialog-frame account-frame">
+        <button class="icon-button dialog-close" id="close-account" aria-label="Close">×</button>
+        <div id="account-dialog-content"></div>
+      </div>
+    </dialog>
+    <div class="toast-region" id="toast-region" role="status" aria-live="polite"></div>
+  </body>
+</html>

@@ -1,0 +1,63 @@
+[
+  {
+    "id": "neon-snake",
+    "title": "Neon Snake",
+    "category": "Arcade",
+    "categories": ["Arcade", "Classic", "Kids"],
+    "description": "A quick, glowing twist on the arcade classic. Eat, grow, and beat your best.",
+    "renderer": "snake",
+    "players": "1 player",
+    "accent": "mint",
+    "icon": "↗",
+    "featured": true,
+    "added": "2026-12-10"
+  },
+  {
+    "id": "flip-frenzy",
+    "title": "Flip Frenzy",
+    "category": "Brain",
+    "categories": ["Brain", "Puzzle", "Kids"],
+    "description": "Flip the cards, find every pair, and see how sharp your memory is.",
+    "renderer": "memory",
+    "players": "1 player",
+    "accent": "violet",
+    "icon": "◈",
+    "added": "2026-12-08"
+  },
+  {
+    "id": "merge-2048",
+    "title": "Merge 2048",
+    "category": "Puzzle",
+    "categories": ["Puzzle", "Brain", "Classic"],
+    "description": "Slide matching tiles together and keep the board alive as long as you can.",
+    "renderer": "2048",
+    "players": "1 player",
+    "accent": "amber",
+    "icon": "▦",
+    "added": "2026-12-06"
+  },
+  {
+    "id": "tic-tac-toe",
+    "title": "Tic-Tac-Toe",
+    "category": "Strategy",
+    "categories": ["Strategy", "Multiplayer", "Classic", "Kids"],
+    "description": "A pocket-sized strategy showdown. Challenge a friend on the same screen.",
+    "renderer": "tic-tac-toe",
+    "players": "2 players",
+    "accent": "blue",
+    "icon": "×",
+    "added": "2026-12-04"
+  },
+  {
+    "id": "pixel-breaker",
+    "title": "Pixel Breaker",
+    "category": "Action",
+    "categories": ["Action", "Arcade", "Classic"],
+    "description": "Keep the ball in play, clear the bricks, and chase a new high score.",
+    "renderer": "breakout",
+    "players": "1 player",
+    "accent": "pink",
+    "icon": "▰",
+    "added": "2026-12-02"
+  }
+]

@@ -44,6 +44,12 @@ test("serves only the real game catalog and local app shell", async (t) => {
   const page = await fetch(base);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /MegaPlay/);
+  const privacy = await fetch(`${base}/privacy.html`);
+  assert.equal(privacy.status, 200);
+  assert.match(await privacy.text(), /privacy notice/i);
+  const terms = await fetch(`${base}/terms.html`);
+  assert.equal(terms.status, 200);
+  assert.match(await terms.text(), /terms of use/i);
 });
 
 test("registers securely, persists profile actions, and aggregates ratings", async (t) => {
@@ -55,8 +61,17 @@ test("registers securely, persists profile actions, and aggregates ratings", asy
   assert.equal(registration.response.status, 201);
   assert.equal(registration.payload.user.email, "player@example.test");
   assert.equal("passwordHash" in registration.payload.user, false);
+  assert.equal(registration.payload.user.privacyConsent, null);
   assert.match(registration.response.headers.get("set-cookie"), /HttpOnly/);
   const cookie = registration.response.headers.get("set-cookie").split(";")[0];
+
+  const consent = await request(base, "/api/me/privacy", {
+    method: "POST",
+    body: { acceptPolicy: true, policyVersion: "2026-12-18", personalizedRecommendations: false },
+    cookie
+  });
+  assert.equal(consent.response.status, 200);
+  assert.equal(consent.payload.user.privacyConsent.personalizedRecommendations, false);
 
   const favorite = await request(base, "/api/me/favorites", {
     method: "POST", body: { gameId: "neon-snake" }, cookie
@@ -75,6 +90,47 @@ test("registers securely, persists profile actions, and aggregates ratings", asy
   assert.equal(ratedGame.rating, 5);
   assert.equal(ratedGame.ratingCount, 1);
   assert.equal(ratedGame.plays, 1);
+});
+
+test("requires current privacy acceptance before player data can be saved", async (t) => {
+  const base = await startTestServer(t);
+  const registration = await request(base, "/api/register", {
+    method: "POST",
+    body: { username: "PrivacyPlayer", email: "privacy@example.test", password: "a-secure-passphrase" }
+  });
+  const cookie = registration.response.headers.get("set-cookie").split(";")[0];
+
+  const blocked = await request(base, "/api/me/history", {
+    method: "POST", body: { gameId: "neon-snake" }, cookie
+  });
+  assert.equal(blocked.response.status, 403);
+
+  const staleNotice = await request(base, "/api/me/privacy", {
+    method: "POST",
+    body: { acceptPolicy: true, policyVersion: "old-version", personalizedRecommendations: false },
+    cookie
+  });
+  assert.equal(staleNotice.response.status, 400);
+
+  const accepted = await request(base, "/api/me/privacy", {
+    method: "POST",
+    body: { acceptPolicy: true, policyVersion: "2026-12-18", personalizedRecommendations: false },
+    cookie
+  });
+  assert.equal(accepted.response.status, 200);
+  const acceptedAt = accepted.payload.user.privacyConsent.acceptedAt;
+
+  const history = await request(base, "/api/me/history", {
+    method: "POST", body: { gameId: "neon-snake" }, cookie
+  });
+  assert.equal(history.response.status, 200);
+
+  const preferenceUpdate = await request(base, "/api/me/privacy", {
+    method: "POST", body: { personalizedRecommendations: true }, cookie
+  });
+  assert.equal(preferenceUpdate.response.status, 200);
+  assert.equal(preferenceUpdate.payload.user.privacyConsent.personalizedRecommendations, true);
+  assert.equal(preferenceUpdate.payload.user.privacyConsent.acceptedAt, acceptedAt);
 });
 
 test("validates credentials, game IDs, and same-origin mutations", async (t) => {

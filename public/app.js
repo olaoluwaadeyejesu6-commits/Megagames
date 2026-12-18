@@ -4,6 +4,7 @@ const main = $("#main-content");
 const categoryNav = $("#category-nav");
 const accountDialog = $("#account-dialog");
 const gameDialog = $("#game-dialog");
+const privacyPolicyVersion = "2026-12-18";
 
 const CATEGORY_SYMBOLS = {
   Action: "✦", Adventure: "⌁", Racing: "⌁", Football: "⚽", Basketball: "◉",
@@ -23,6 +24,7 @@ let selectedCategory = "";
 let accountMode = "login";
 let activeGame = null;
 let cleanupGame = null;
+let pendingGameId = null;
 let searchQuery = "";
 let sortMode = "popular";
 let toastTimer;
@@ -192,7 +194,8 @@ function renderHome() {
   const recentIds = currentHistory().map((entry) => entry.gameId);
   const recentUnique = [...new Set(recentIds)].map(gameById).filter(Boolean).slice(0, 4);
   const trending = [...games].sort((a, b) => b.plays - a.plays || b.added.localeCompare(a.added)).slice(0, 4);
-  const preferenceIds = [...new Set([...recentIds, ...currentFavorites()])];
+  const personalized = user?.privacyConsent?.personalizedRecommendations === true;
+  const preferenceIds = personalized ? [...new Set([...recentIds, ...currentFavorites()])] : [];
   const preferredCategories = new Set(preferenceIds.flatMap((id) => gameById(id)?.categories || []));
   const recommended = [...games]
     .filter((game) => !recentIds.includes(game.id))
@@ -214,7 +217,7 @@ function renderHome() {
     <section class="section"><div class="section-heading"><div><h2>Find your kind of fun</h2><p>Pick a mood and jump straight in.</p></div></div>${renderCategoryChips()}</section>
     ${section("Most played", "The games players are coming back to.", trending, "See all")}
     ${recentUnique.length ? section("Pick up where you left off", "Your recent games are right here.", recentUnique) : ""}
-    ${section("Recommended for you", preferredCategories.size ? "Picked from the games and genres you enjoy." : "A few good places to start.", recommended)}
+    ${section("Recommended for you", personalized && preferredCategories.size ? "Picked from the games and genres you enjoy." : "Popular picks to get you started.", recommended)}
     ${section("Freshly added", "New little worlds to explore.", newGames, "Explore all")}
     ${section("All games", `${games.length} original games, all free to play.`, visible)}
     <p class="catalog-note">We only list games that work here today. More original games are in the works.</p>`;
@@ -300,22 +303,90 @@ async function recordPlay(gameId) {
   }
 }
 
+function hasCurrentPrivacyConsent() {
+  return user?.privacyConsent?.policyVersion === privacyPolicyVersion;
+}
+
 function openGame(gameId) {
   const game = gameById(gameId);
   if (!game) return;
+  if (!user) {
+    pendingGameId = gameId;
+    openAccount("login");
+    showToast("Sign in or create a free account before playing.");
+    return;
+  }
+  if (!hasCurrentPrivacyConsent()) {
+    pendingGameId = gameId;
+    openAccount("privacy-required");
+    return;
+  }
   if (cleanupGame) cleanupGame();
   activeGame = game;
   $("#game-title").textContent = game.title;
   $("#game-category-label").textContent = `MEGAPLAY ORIGINAL  ·  ${game.category.toUpperCase()}`;
-  $("#game-description-label").textContent = game.description;
+  $("#game-toolbar").classList.add("instructions-mode");
+  $("#rating-control").hidden = true;
+  showGameInstructions(game);
+  $("#game-description-label").textContent = "Review the instructions, then choose Start game.";
   $("#rating-stars").innerHTML = [1, 2, 3, 4, 5].map((score) =>
     `<button class="star-button${currentRatings()[game.id] >= score ? " selected" : ""}" data-rating="${score}" aria-label="Rate ${score} out of 5" title="${score} out of 5">★</button>`
   ).join("");
-  $("#rating-control").querySelector("span").textContent = user ? "Your rating" : "Sign in to rate";
   updateGameFavorite();
   gameDialog.showModal();
+}
+
+function showGameInstructions(game) {
+  const instructions = {
+    snake: {
+      objective: "Eat the glowing dots to grow and earn points. Avoid the walls and your own tail.",
+      controls: ["Keyboard: Arrow keys or W A S D", "Touch: use the directional buttons below the board", "Pause or restart with the game controls"]
+    },
+    memory: {
+      objective: "Find all eight matching pairs. Flip two cards per turn and remember where each symbol is.",
+      controls: ["Mouse or touch: tap two cards to reveal them", "Match every pair in as few turns as you can", "Shuffle cards to start a fresh round"]
+    },
+    "2048": {
+      objective: "Slide equal-numbered tiles together. Keep the board open and try to create the 2048 tile.",
+      controls: ["Keyboard: Arrow keys", "Touch: swipe up, down, left, or right on the board", "New game resets the board"]
+    },
+    "tic-tac-toe": {
+      objective: "Take turns with a friend on the same screen. Be the first player to line up three marks.",
+      controls: ["Tap or click an empty square to place your mark", "X takes the first turn; O follows", "Play again starts a new match"]
+    },
+    breakout: {
+      objective: "Bounce the ball off your paddle to clear every brick. Keep the ball in play; you have three lives.",
+      controls: ["Keyboard: Arrow keys or A and D", "Touch: use the arrow buttons or drag on the board", "New game resets the bricks and score"]
+    }
+  };
+  const guide = instructions[game.renderer];
+  if (!guide) {
+    showToast("Instructions for this game are not available.", true);
+    return;
+  }
+  $("#game-toolbar").classList.add("instructions-mode");
+  $("#rating-control").hidden = true;
+  $("#game-stage").innerHTML = `<section class="game-instructions">
+    <span class="instruction-icon" aria-hidden="true">${escapeHTML(game.icon)}</span>
+    <span class="eyebrow">HOW TO PLAY</span>
+    <h3>${escapeHTML(game.title)}</h3>
+    <p class="instruction-objective">${escapeHTML(guide.objective)}</p>
+    <ul class="instruction-controls">${guide.controls.map((item) => `<li>${escapeHTML(item)}</li>`).join("")}</ul>
+    <button class="button-primary" id="start-game-button">I understand — start game</button>
+  </section>`;
+}
+
+function beginGame() {
+  if (!activeGame || !user || !hasCurrentPrivacyConsent()) {
+    if (activeGame) openGame(activeGame.id);
+    return;
+  }
+  const game = activeGame;
+  $("#game-toolbar").classList.remove("instructions-mode");
+  $("#rating-control").hidden = false;
+  $("#rating-control").querySelector("span").textContent = "Your rating";
   cleanupGame = startGame(game);
-  void recordPlay(gameId);
+  void recordPlay(game.id);
 }
 
 function updateGameFavorite() {
@@ -342,7 +413,10 @@ async function rateGame(score) {
     const refreshed = await api("/api/games");
     games = refreshed.games;
     renderMain();
-    openGame(activeGame.id);
+    activeGame = gameById(activeGame.id) || activeGame;
+    $("#rating-stars").innerHTML = [1, 2, 3, 4, 5].map((value) =>
+      `<button class="star-button${score >= value ? " selected" : ""}" data-rating="${value}" aria-label="Rate ${value} out of 5" title="${value} out of 5">★</button>`
+    ).join("");
     showToast("Thanks for rating this game!");
   } catch (error) {
     showToast(error.message, true);
@@ -350,7 +424,8 @@ async function rateGame(score) {
 }
 
 function openAccount(mode = "login") {
-  accountMode = mode;
+  accountMode = user && !hasCurrentPrivacyConsent() && mode !== "privacy-required"
+    ? "privacy-required" : mode;
   renderAccountDialog();
   accountDialog.showModal();
 }
@@ -358,6 +433,25 @@ function openAccount(mode = "login") {
 function renderAccountDialog(errorMessage = "") {
   const content = $("#account-dialog-content");
   if (user) {
+    if (accountMode === "privacy-required" || accountMode === "privacy-settings") {
+      const required = accountMode === "privacy-required";
+      accountDialog.classList.toggle("required-consent", required);
+      content.innerHTML = `<span class="account-kicker">${required ? "BEFORE YOU PLAY" : "PRIVACY SETTINGS"}</span>
+        <h2 id="account-dialog-title">${required ? "Your choices matter." : "Your privacy choices"}</h2>
+        <p class="account-intro">MegaPlay uses essential account data to provide sign-in, save your favorites and game history, and keep the service working. We do not use advertising or third-party analytics trackers.</p>
+        <div class="privacy-links"><a href="/privacy.html" target="_blank" rel="noopener noreferrer">Read the privacy notice</a><a href="/terms.html" target="_blank" rel="noopener noreferrer">Read the terms</a></div>
+        ${required ? `<label class="privacy-required-choice"><input type="checkbox" id="accept-privacy"><span>I have read the privacy notice and terms and agree to the essential processing needed to provide my account and game features.</span></label>` : ""}
+        <label class="privacy-optional-choice"><input type="checkbox" id="personalized-recommendations" ${user.privacyConsent?.personalizedRecommendations ? "checked" : ""}><span><strong>Personalized recommendations</strong><small>Use my saved favorites and game history to suggest games. Optional; you can change this anytime.</small></span></label>
+        <p class="form-error" id="privacy-error" role="alert">${escapeHTML(errorMessage)}</p>
+        <button class="button-primary" id="save-privacy-button" ${required ? "disabled" : ""}>${required ? "Accept and continue" : "Save privacy choices"} &nbsp; →</button>
+        ${required ? `<button class="text-button privacy-signout" id="privacy-signout">Sign out instead</button>` : ""}`;
+      const acceptance = $("#accept-privacy");
+      acceptance?.addEventListener("change", () => { $("#save-privacy-button").disabled = !acceptance.checked; });
+      $("#save-privacy-button").addEventListener("click", submitPrivacyChoices);
+      $("#privacy-signout")?.addEventListener("click", signOut);
+      return;
+    }
+    accountDialog.classList.remove("required-consent");
     const history = currentHistory();
     const uniqueGames = new Set(history.map((entry) => entry.gameId));
     const playedToday = history.some((entry) => new Date(entry.playedAt).toDateString() === new Date().toDateString());
@@ -374,11 +468,13 @@ function renderAccountDialog(errorMessage = "") {
       <div class="profile-stats"><div class="profile-stat"><strong>${history.length}</strong><span>Games played</span></div><div class="profile-stat"><strong>${currentFavorites().length}</strong><span>Favorites</span></div><div class="profile-stat"><strong>${uniqueGames.size}</strong><span>Different games</span></div></div>
       <section class="profile-block"><h3>Daily challenge</h3><div class="challenge-card"><strong>Play a game today</strong><p>${playedToday ? "Challenge complete — nice work. Come back tomorrow for another." : "Play any game today to keep your streak alive."}</p><div class="progress-track"><div class="progress-fill${playedToday ? " complete" : ""}"></div></div></div></section>
       <section class="profile-block"><h3>Achievements</h3><div class="achievement-list">${achievements.map(([unlocked, label]) => `<span class="achievement${unlocked ? "" : " locked"}">${unlocked ? "✓ " : "◇ "}${label}</span>`).join("")}</div></section>
+      <button class="button-secondary privacy-settings-button" id="privacy-settings">Privacy settings</button>
       <button class="button-secondary logout-button" id="logout-button">Sign out</button>`;
     return;
   }
 
   const registering = accountMode === "register";
+  accountDialog.classList.remove("required-consent");
   content.innerHTML = `<span class="account-kicker">YOUR MEGAPLAY ACCOUNT</span>
     <h2 id="account-dialog-title">${registering ? "Make it yours." : "Welcome back."}</h2>
     <p class="account-intro">${registering ? "Create a free account to keep your favorites, game history, ratings, and achievements across visits." : "Sign in to bring your favorites, game history, and achievements with you."}</p>
@@ -414,8 +510,14 @@ async function submitAccountForm(event) {
     user = result.user;
     renderAccountButton();
     renderMain();
+    if (!hasCurrentPrivacyConsent()) {
+      accountMode = "privacy-required";
+      renderAccountDialog();
+      return;
+    }
     accountDialog.close();
     showToast(`Welcome${accountMode === "register" ? " to MegaPlay" : " back"}, ${user.username}!`);
+    continuePendingGame();
   } catch (requestError) {
     button.disabled = false;
     button.textContent = accountMode === "register" ? "Create free account  →" : "Sign in  →";
@@ -423,10 +525,51 @@ async function submitAccountForm(event) {
   }
 }
 
+async function submitPrivacyChoices() {
+  const required = accountMode === "privacy-required";
+  const accepted = $("#accept-privacy");
+  if (required && !accepted?.checked) return;
+  const button = $("#save-privacy-button");
+  const error = $("#privacy-error");
+  button.disabled = true;
+  error.textContent = "";
+  try {
+    const result = await api("/api/me/privacy", {
+      method: "POST",
+      body: JSON.stringify({
+        ...(required ? { acceptPolicy: true, policyVersion: privacyPolicyVersion } : {}),
+        personalizedRecommendations: $("#personalized-recommendations").checked
+      })
+    });
+    user = result.user;
+    renderAccountButton();
+    renderMain();
+    if (required) {
+      accountDialog.close();
+      showToast("Privacy choices saved. Read the game instructions before starting.");
+      continuePendingGame();
+    } else {
+      accountMode = "profile";
+      renderAccountDialog();
+      showToast("Privacy choices saved.");
+    }
+  } catch (requestError) {
+    button.disabled = false;
+    error.textContent = requestError.message;
+  }
+}
+
+function continuePendingGame() {
+  const gameId = pendingGameId;
+  pendingGameId = null;
+  if (gameId && user && hasCurrentPrivacyConsent()) openGame(gameId);
+}
+
 async function signOut() {
   try {
     await api("/api/logout", { method: "POST", body: "{}" });
     user = null;
+    pendingGameId = null;
     renderAccountButton();
     renderMain();
     accountDialog.close();
@@ -842,6 +985,16 @@ $("#profile-shortcut").addEventListener("click", () => openAccount(user ? "profi
 $("#close-account").addEventListener("click", () => accountDialog.close());
 $("#account-dialog-content").addEventListener("click", (event) => {
   if (event.target.closest("#logout-button")) void signOut();
+  if (event.target.closest("#privacy-settings")) {
+    accountMode = "privacy-settings";
+    renderAccountDialog();
+  }
+});
+$("#game-stage").addEventListener("click", (event) => {
+  if (event.target.closest("#start-game-button")) beginGame();
+});
+accountDialog.addEventListener("cancel", (event) => {
+  if (accountDialog.classList.contains("required-consent")) event.preventDefault();
 });
 $("#mobile-menu").addEventListener("click", () => {
   $("#sidebar").classList.add("open");

@@ -11,6 +11,7 @@ const publicRoot = resolve(root, "public");
 const SESSION_COOKIE = "megaplay_session";
 const SESSION_MAX_AGE = 7 * 24 * 60 * 60;
 const MAX_BODY_BYTES = 16 * 1024;
+const PRIVACY_POLICY_VERSION = "2026-12-18";
 const CATEGORIES = [
   "Action", "Adventure", "Racing", "Football", "Basketball", "Fighting",
   "Shooting", "Puzzle", "Brain", "Strategy", "Multiplayer", "Sports",
@@ -57,7 +58,8 @@ function safeUser(user) {
     email: user.email,
     favorites: user.favorites,
     history: user.history,
-    ratings: user.ratings
+    ratings: user.ratings,
+    privacyConsent: user.privacyConsent || null
   };
 }
 
@@ -217,7 +219,7 @@ export function createServer({ dataFile = resolve(root, "data", "store.json"), s
         }
         const salt = randomBytes(16).toString("hex");
         const passwordHash = (await scrypt(body.password, salt, 64)).toString("hex");
-        const user = { id: randomUUID(), username, email, salt, passwordHash, favorites: [], history: [], ratings: {} };
+        const user = { id: randomUUID(), username, email, salt, passwordHash, favorites: [], history: [], ratings: {}, privacyConsent: null };
         store.users.push(user);
         await saveStore(store);
         const token = randomBytes(32).toString("hex");
@@ -266,6 +268,42 @@ export function createServer({ dataFile = resolve(root, "data", "store.json"), s
         return;
       }
 
+      if (url.pathname === "/api/me/privacy" && request.method === "POST") {
+        const userId = sessions.get(getCookie(request, SESSION_COOKIE));
+        if (!userId) {
+          jsonResponse(response, 401, { error: "Sign in to save your privacy choices." });
+          return;
+        }
+        const body = await readBody(request);
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          jsonResponse(response, 400, { error: "Privacy choices must be sent as a JSON object." });
+          return;
+        }
+        const store = await getStore();
+        const user = store.users.find((item) => item.id === userId);
+        if (!user) {
+          jsonResponse(response, 401, { error: "Your session has expired. Please sign in again." });
+          return;
+        }
+        if (typeof body.personalizedRecommendations !== "boolean") {
+          jsonResponse(response, 400, { error: "Choose whether to allow personalized recommendations." });
+          return;
+        }
+        const isFirstConsent = user.privacyConsent?.policyVersion !== PRIVACY_POLICY_VERSION;
+        if (isFirstConsent && (body.acceptPolicy !== true || body.policyVersion !== PRIVACY_POLICY_VERSION)) {
+          jsonResponse(response, 400, { error: "Review and accept the current privacy notice and terms before playing." });
+          return;
+        }
+        user.privacyConsent = {
+          policyVersion: PRIVACY_POLICY_VERSION,
+          acceptedAt: isFirstConsent ? new Date().toISOString() : user.privacyConsent.acceptedAt,
+          personalizedRecommendations: body.personalizedRecommendations
+        };
+        await saveStore(store);
+        jsonResponse(response, 200, { user: safeUser(user) });
+        return;
+      }
+
       const actionMatch = url.pathname.match(/^\/api\/me\/(favorites|history|ratings)$/);
       if (actionMatch && request.method === "POST") {
         const userId = sessions.get(getCookie(request, SESSION_COOKIE));
@@ -278,6 +316,10 @@ export function createServer({ dataFile = resolve(root, "data", "store.json"), s
         const user = store.users.find((item) => item.id === userId);
         if (!user) {
           jsonResponse(response, 401, { error: "Your session has expired. Please sign in again." });
+          return;
+        }
+        if (user.privacyConsent?.policyVersion !== PRIVACY_POLICY_VERSION) {
+          jsonResponse(response, 403, { error: "Review and accept the privacy notice and terms before saving player data or playing." });
           return;
         }
         if (actionMatch[1] === "favorites") {

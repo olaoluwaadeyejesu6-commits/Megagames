@@ -43,7 +43,14 @@ test("serves only the real game catalog and local app shell", async (t) => {
 
   const page = await fetch(base);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /MegaPlay/);
+  const html = await page.text();
+  assert.match(html, /MegaPlay/);
+  assert.match(html, /Privacy settings/);
+  assert.doesNotMatch(html, /Sign in|Email address|Password/);
+  const client = await fetch(`${base}/app.js?v=3`);
+  assert.equal(client.status, 200);
+  const clientSource = await client.text();
+  assert.doesNotMatch(clientSource, /\/api\/login|\/api\/register|name="email"|name="password"/);
   const privacy = await fetch(`${base}/privacy.html`);
   assert.equal(privacy.status, 200);
   assert.match(await privacy.text(), /privacy notice/i);

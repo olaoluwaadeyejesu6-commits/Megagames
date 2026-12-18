@@ -17,11 +17,10 @@ const ART_CLASS = { mint: "art-mint", violet: "art-violet", amber: "art-amber", 
 const localKey = "megaplay-guest";
 let games = [];
 let categories = DEFAULT_CATEGORIES;
-let user = null;
-let guest = { favorites: [], history: [], ratings: {} };
+let guest = { favorites: [], history: [], ratings: {}, privacyConsent: null };
 let currentView = "home";
 let selectedCategory = "";
-let accountMode = "login";
+let accountMode = "profile";
 let activeGame = null;
 let cleanupGame = null;
 let pendingGameId = null;
@@ -41,10 +40,11 @@ function loadGuest() {
     guest = {
       favorites: Array.isArray(saved.favorites) ? saved.favorites : [],
       history: Array.isArray(saved.history) ? saved.history : [],
-      ratings: saved.ratings && typeof saved.ratings === "object" ? saved.ratings : {}
+      ratings: saved.ratings && typeof saved.ratings === "object" ? saved.ratings : {},
+      privacyConsent: saved.privacyConsent && typeof saved.privacyConsent === "object" ? saved.privacyConsent : null
     };
   } catch {
-    guest = { favorites: [], history: [], ratings: {} };
+    guest = { favorites: [], history: [], ratings: {}, privacyConsent: null };
   }
 }
 
@@ -82,21 +82,21 @@ function showToast(message, isError = false) {
 }
 
 function currentFavorites() {
-  return user ? user.favorites || [] : guest.favorites;
+  return guest.favorites;
 }
 function currentHistory() {
-  return user ? user.history || [] : guest.history;
+  return guest.history;
 }
 function currentRatings() {
-  return user ? user.ratings || {} : guest.ratings;
+  return guest.ratings;
 }
 
 function renderAccountButton() {
   const label = $("#account-label");
   const avatar = $("#account-avatar");
-  label.textContent = user ? user.username : "Sign in";
-  avatar.textContent = user ? user.username.slice(0, 1).toUpperCase() : "↗";
-  $("#profile-shortcut-label").textContent = user ? "Your profile" : "Sign in";
+  label.textContent = "Privacy";
+  avatar.textContent = "◉";
+  $("#profile-shortcut-label").textContent = "Player profile";
 }
 
 function gameById(id) {
@@ -194,7 +194,7 @@ function renderHome() {
   const recentIds = currentHistory().map((entry) => entry.gameId);
   const recentUnique = [...new Set(recentIds)].map(gameById).filter(Boolean).slice(0, 4);
   const trending = [...games].sort((a, b) => b.plays - a.plays || b.added.localeCompare(a.added)).slice(0, 4);
-  const personalized = user?.privacyConsent?.personalizedRecommendations === true;
+  const personalized = guest.privacyConsent?.personalizedRecommendations === true;
   const preferenceIds = personalized ? [...new Set([...recentIds, ...currentFavorites()])] : [];
   const preferredCategories = new Set(preferenceIds.flatMap((id) => gameById(id)?.categories || []));
   const recommended = [...games]
@@ -262,60 +262,35 @@ function renderMain() {
   if (sortSelect) sortSelect.addEventListener("change", () => { sortMode = sortSelect.value; renderMain(); });
 }
 
-function updateUser(userData) {
-  user = userData;
-  renderAccountButton();
+function toggleFavorite(gameId) {
+  if (!hasCurrentPrivacyConsent()) {
+    openAccount("privacy-required");
+    showToast("Review the privacy choices before saving favorites.");
+    return;
+  }
+  guest.favorites = guest.favorites.includes(gameId)
+    ? guest.favorites.filter((id) => id !== gameId) : [...guest.favorites, gameId];
+  saveGuest();
+  renderMain();
+  if (activeGame?.id === gameId) updateGameFavorite();
+}
+
+function recordPlay(gameId) {
+  guest.history.unshift({ gameId, playedAt: new Date().toISOString() });
+  guest.history = guest.history.slice(0, 100);
+  saveGuest();
+  const game = gameById(gameId);
+  if (game) game.plays += 1;
   renderMain();
 }
 
-async function toggleFavorite(gameId) {
-  try {
-    if (user) {
-      const result = await api("/api/me/favorites", { method: "POST", body: JSON.stringify({ gameId }) });
-      updateUser(result.user);
-    } else {
-      guest.favorites = guest.favorites.includes(gameId)
-        ? guest.favorites.filter((id) => id !== gameId) : [...guest.favorites, gameId];
-      saveGuest();
-      renderMain();
-    }
-    if (activeGame?.id === gameId) updateGameFavorite();
-  } catch (error) {
-    showToast(error.message, true);
-  }
-}
-
-async function recordPlay(gameId) {
-  try {
-    if (user) {
-      const result = await api("/api/me/history", { method: "POST", body: JSON.stringify({ gameId }) });
-      user = result.user;
-    } else {
-      guest.history.unshift({ gameId, playedAt: new Date().toISOString() });
-      guest.history = guest.history.slice(0, 100);
-      saveGuest();
-    }
-    const game = gameById(gameId);
-    if (game) game.plays += 1;
-    renderMain();
-  } catch (error) {
-    showToast(error.message, true);
-  }
-}
-
 function hasCurrentPrivacyConsent() {
-  return user?.privacyConsent?.policyVersion === privacyPolicyVersion;
+  return guest.privacyConsent?.policyVersion === privacyPolicyVersion;
 }
 
 function openGame(gameId) {
   const game = gameById(gameId);
   if (!game) return;
-  if (!user) {
-    pendingGameId = gameId;
-    openAccount("login");
-    showToast("Sign in or create a free account before playing.");
-    return;
-  }
   if (!hasCurrentPrivacyConsent()) {
     pendingGameId = gameId;
     openAccount("privacy-required");
@@ -377,7 +352,7 @@ function showGameInstructions(game) {
 }
 
 function beginGame() {
-  if (!activeGame || !user || !hasCurrentPrivacyConsent()) {
+  if (!activeGame || !hasCurrentPrivacyConsent()) {
     if (activeGame) openGame(activeGame.id);
     return;
   }
@@ -397,186 +372,92 @@ function updateGameFavorite() {
   button.setAttribute("aria-label", isFavorite ? "Remove from favorites" : "Add to favorites");
 }
 
-async function rateGame(score) {
+function rateGame(score) {
   if (!activeGame) return;
-  if (!user) {
-    showToast("Sign in to save your ratings. Guest favorites and history stay in this browser.");
-    openAccount("login");
-    return;
-  }
-  try {
-    const result = await api("/api/me/ratings", {
-      method: "POST",
-      body: JSON.stringify({ gameId: activeGame.id, rating: score })
-    });
-    updateUser(result.user);
-    const refreshed = await api("/api/games");
-    games = refreshed.games;
-    renderMain();
-    activeGame = gameById(activeGame.id) || activeGame;
-    $("#rating-stars").innerHTML = [1, 2, 3, 4, 5].map((value) =>
-      `<button class="star-button${score >= value ? " selected" : ""}" data-rating="${value}" aria-label="Rate ${value} out of 5" title="${value} out of 5">★</button>`
-    ).join("");
-    showToast("Thanks for rating this game!");
-  } catch (error) {
-    showToast(error.message, true);
-  }
+  guest.ratings[activeGame.id] = score;
+  saveGuest();
+  renderMain();
+  $("#rating-stars").innerHTML = [1, 2, 3, 4, 5].map((value) =>
+    `<button class="star-button${score >= value ? " selected" : ""}" data-rating="${value}" aria-label="Rate ${value} out of 5" title="${value} out of 5">★</button>`
+  ).join("");
+  showToast("Your rating is saved in this browser.");
 }
 
-function openAccount(mode = "login") {
-  accountMode = user && !hasCurrentPrivacyConsent() && mode !== "privacy-required"
-    ? "privacy-required" : mode;
+function openAccount(mode = "profile") {
+  accountMode = mode === "privacy-settings" && !hasCurrentPrivacyConsent() ? "privacy-required" : mode;
   renderAccountDialog();
   accountDialog.showModal();
 }
 
-function renderAccountDialog(errorMessage = "") {
+function renderAccountDialog() {
   const content = $("#account-dialog-content");
-  if (user) {
-    if (accountMode === "privacy-required" || accountMode === "privacy-settings") {
-      const required = accountMode === "privacy-required";
-      accountDialog.classList.toggle("required-consent", required);
-      content.innerHTML = `<span class="account-kicker">${required ? "BEFORE YOU PLAY" : "PRIVACY SETTINGS"}</span>
-        <h2 id="account-dialog-title">${required ? "Your choices matter." : "Your privacy choices"}</h2>
-        <p class="account-intro">MegaPlay uses essential account data to provide sign-in, save your favorites and game history, and keep the service working. We do not use advertising or third-party analytics trackers.</p>
-        <div class="privacy-links"><a href="/privacy.html" target="_blank" rel="noopener noreferrer">Read the privacy notice</a><a href="/terms.html" target="_blank" rel="noopener noreferrer">Read the terms</a></div>
-        ${required ? `<label class="privacy-required-choice"><input type="checkbox" id="accept-privacy"><span>I have read the privacy notice and terms and agree to the essential processing needed to provide my account and game features.</span></label>` : ""}
-        <label class="privacy-optional-choice"><input type="checkbox" id="personalized-recommendations" ${user.privacyConsent?.personalizedRecommendations ? "checked" : ""}><span><strong>Personalized recommendations</strong><small>Use my saved favorites and game history to suggest games. Optional; you can change this anytime.</small></span></label>
-        <p class="form-error" id="privacy-error" role="alert">${escapeHTML(errorMessage)}</p>
-        <button class="button-primary" id="save-privacy-button" ${required ? "disabled" : ""}>${required ? "Accept and continue" : "Save privacy choices"} &nbsp; →</button>
-        ${required ? `<button class="text-button privacy-signout" id="privacy-signout">Sign out instead</button>` : ""}`;
-      const acceptance = $("#accept-privacy");
-      acceptance?.addEventListener("change", () => { $("#save-privacy-button").disabled = !acceptance.checked; });
-      $("#save-privacy-button").addEventListener("click", submitPrivacyChoices);
-      $("#privacy-signout")?.addEventListener("click", signOut);
-      return;
-    }
-    accountDialog.classList.remove("required-consent");
-    const history = currentHistory();
-    const uniqueGames = new Set(history.map((entry) => entry.gameId));
-    const playedToday = history.some((entry) => new Date(entry.playedAt).toDateString() === new Date().toDateString());
-    const firstPlay = history.length > 0;
-    const threeGames = uniqueGames.size >= 3;
-    const collector = games.length > 0 && uniqueGames.size >= games.length;
-    const achievements = [
-      [firstPlay, "✦ First steps"],
-      [threeGames, "◈ Curious explorer"],
-      [collector, "▣ Game collector"]
-    ];
-    content.innerHTML = `<span class="account-kicker">PLAYER PROFILE</span>
-      <div class="profile-header"><span class="profile-avatar">${escapeHTML(user.username.slice(0, 1).toUpperCase())}</span><div><h2 id="account-dialog-title">${escapeHTML(user.username)}</h2><p>${escapeHTML(user.email)}</p></div></div>
-      <div class="profile-stats"><div class="profile-stat"><strong>${history.length}</strong><span>Games played</span></div><div class="profile-stat"><strong>${currentFavorites().length}</strong><span>Favorites</span></div><div class="profile-stat"><strong>${uniqueGames.size}</strong><span>Different games</span></div></div>
-      <section class="profile-block"><h3>Daily challenge</h3><div class="challenge-card"><strong>Play a game today</strong><p>${playedToday ? "Challenge complete — nice work. Come back tomorrow for another." : "Play any game today to keep your streak alive."}</p><div class="progress-track"><div class="progress-fill${playedToday ? " complete" : ""}"></div></div></div></section>
-      <section class="profile-block"><h3>Achievements</h3><div class="achievement-list">${achievements.map(([unlocked, label]) => `<span class="achievement${unlocked ? "" : " locked"}">${unlocked ? "✓ " : "◇ "}${label}</span>`).join("")}</div></section>
-      <button class="button-secondary privacy-settings-button" id="privacy-settings">Privacy settings</button>
-      <button class="button-secondary logout-button" id="logout-button">Sign out</button>`;
+  const required = accountMode === "privacy-required";
+  if (required || accountMode === "privacy-settings") {
+    accountDialog.classList.toggle("required-consent", required);
+    content.innerHTML = `<span class="account-kicker">${required ? "BEFORE YOU PLAY" : "PRIVACY SETTINGS"}</span>
+      <h2 id="account-dialog-title">${required ? "Your choices matter." : "Your privacy choices"}</h2>
+      <p class="account-intro">MegaPlay is open-play: no account is needed. Favorites, game history, ratings, and privacy choices stay in this browser. We do not use advertising or third-party analytics trackers.</p>
+      <div class="privacy-links"><a href="/privacy.html" target="_blank" rel="noopener noreferrer">Read the privacy notice</a><a href="/terms.html" target="_blank" rel="noopener noreferrer">Read the terms</a></div>
+      ${required ? `<label class="privacy-required-choice"><input type="checkbox" id="accept-privacy"><span>I have read the privacy notice and terms and agree to the essential browser storage used for game features.</span></label>` : ""}
+      <label class="privacy-optional-choice"><input type="checkbox" id="personalized-recommendations" ${guest.privacyConsent?.personalizedRecommendations ? "checked" : ""}><span><strong>Personalized recommendations</strong><small>Use favorites and game history saved in this browser to suggest games. Optional; you can change this anytime.</small></span></label>
+      <button class="button-primary" id="save-privacy-button" ${required ? "disabled" : ""}>${required ? "Accept and continue" : "Save privacy choices"} &nbsp; →</button>
+      ${required ? `<button class="text-button privacy-signout" id="privacy-decline">Not now — keep browsing</button>` : ""}`;
+    const acceptance = $("#accept-privacy");
+    acceptance?.addEventListener("change", () => { $("#save-privacy-button").disabled = !acceptance.checked; });
+    $("#save-privacy-button").addEventListener("click", submitPrivacyChoices);
+    $("#privacy-decline")?.addEventListener("click", () => {
+      pendingGameId = null;
+      accountDialog.close();
+    });
     return;
   }
 
-  const registering = accountMode === "register";
   accountDialog.classList.remove("required-consent");
-  content.innerHTML = `<span class="account-kicker">YOUR MEGAPLAY ACCOUNT</span>
-    <h2 id="account-dialog-title">${registering ? "Make it yours." : "Welcome back."}</h2>
-    <p class="account-intro">${registering ? "Create a free account to keep your favorites, game history, ratings, and achievements across visits." : "Sign in to bring your favorites, game history, and achievements with you."}</p>
-    <form class="account-form" id="account-form" novalidate>
-      ${registering ? `<div class="form-field"><label for="username">Username</label><input id="username" name="username" autocomplete="username" minlength="2" maxlength="20" required><span class="form-help">2–20 letters, numbers, underscores, or hyphens.</span></div>` : ""}
-      <div class="form-field"><label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" maxlength="254" required></div>
-      <div class="form-field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="${registering ? "new-password" : "current-password"}" minlength="${registering ? "10" : "1"}" maxlength="128" required>${registering ? `<span class="form-help">Use at least 10 characters.</span>` : ""}</div>
-      <p class="form-error" id="form-error" role="alert">${escapeHTML(errorMessage)}</p>
-      <button class="button-primary" type="submit">${registering ? "Create free account" : "Sign in"} &nbsp; →</button>
-    </form>
-    <p class="account-switch">${registering ? "Already have an account?" : "New to MegaPlay?"} <button type="button" id="account-mode-toggle">${registering ? "Sign in" : "Create a free account"}</button></p>`;
-  $("#account-mode-toggle").addEventListener("click", () => {
-    accountMode = registering ? "login" : "register";
-    renderAccountDialog();
-  });
-  $("#account-form").addEventListener("submit", submitAccountForm);
+  const history = currentHistory();
+  const uniqueGames = new Set(history.map((entry) => entry.gameId));
+  const playedToday = history.some((entry) => new Date(entry.playedAt).toDateString() === new Date().toDateString());
+  const achievements = [
+    [history.length > 0, "✦ First steps"],
+    [uniqueGames.size >= 3, "◈ Curious explorer"],
+    [games.length > 0 && uniqueGames.size >= games.length, "▣ Game collector"]
+  ];
+  content.innerHTML = `<span class="account-kicker">PLAYER PROFILE</span>
+    <div class="profile-header"><span class="profile-avatar">✦</span><div><h2 id="account-dialog-title">Your player profile</h2><p>Saved on this device only</p></div></div>
+    <div class="profile-stats"><div class="profile-stat"><strong>${history.length}</strong><span>Games played</span></div><div class="profile-stat"><strong>${currentFavorites().length}</strong><span>Favorites</span></div><div class="profile-stat"><strong>${uniqueGames.size}</strong><span>Different games</span></div></div>
+    <section class="profile-block"><h3>Daily challenge</h3><div class="challenge-card"><strong>Play a game today</strong><p>${playedToday ? "Challenge complete — nice work. Come back tomorrow for another." : "Play any game today to keep your streak alive."}</p><div class="progress-track"><div class="progress-fill${playedToday ? " complete" : ""}"></div></div></div></section>
+    <section class="profile-block"><h3>Achievements</h3><div class="achievement-list">${achievements.map(([unlocked, label]) => `<span class="achievement${unlocked ? "" : " locked"}">${unlocked ? "✓ " : "◇ "}${label}</span>`).join("")}</div></section>
+    <p class="profile-local-note">Clear this browser’s site data to remove your saved player activity.</p>
+    <button class="button-secondary privacy-settings-button" id="privacy-settings">Privacy settings</button>`;
 }
 
-async function submitAccountForm(event) {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const formData = new FormData(form);
-  const payload = Object.fromEntries(formData.entries());
-  const button = $("button[type=submit]", form);
-  const error = $("#form-error", form);
-  button.disabled = true;
-  button.textContent = accountMode === "register" ? "Creating account..." : "Signing in...";
-  error.textContent = "";
-  try {
-    const result = await api(accountMode === "register" ? "/api/register" : "/api/login", {
-      method: "POST", body: JSON.stringify(payload)
-    });
-    user = result.user;
-    renderAccountButton();
-    renderMain();
-    if (!hasCurrentPrivacyConsent()) {
-      accountMode = "privacy-required";
-      renderAccountDialog();
-      return;
-    }
-    accountDialog.close();
-    showToast(`Welcome${accountMode === "register" ? " to MegaPlay" : " back"}, ${user.username}!`);
-    continuePendingGame();
-  } catch (requestError) {
-    button.disabled = false;
-    button.textContent = accountMode === "register" ? "Create free account  →" : "Sign in  →";
-    error.textContent = requestError.message;
-  }
-}
-
-async function submitPrivacyChoices() {
+function submitPrivacyChoices() {
   const required = accountMode === "privacy-required";
   const accepted = $("#accept-privacy");
   if (required && !accepted?.checked) return;
   const button = $("#save-privacy-button");
-  const error = $("#privacy-error");
   button.disabled = true;
-  error.textContent = "";
-  try {
-    const result = await api("/api/me/privacy", {
-      method: "POST",
-      body: JSON.stringify({
-        ...(required ? { acceptPolicy: true, policyVersion: privacyPolicyVersion } : {}),
-        personalizedRecommendations: $("#personalized-recommendations").checked
-      })
-    });
-    user = result.user;
-    renderAccountButton();
-    renderMain();
-    if (required) {
-      accountDialog.close();
-      showToast("Privacy choices saved. Read the game instructions before starting.");
-      continuePendingGame();
-    } else {
-      accountMode = "profile";
-      renderAccountDialog();
-      showToast("Privacy choices saved.");
-    }
-  } catch (requestError) {
-    button.disabled = false;
-    error.textContent = requestError.message;
+  guest.privacyConsent = {
+    policyVersion: privacyPolicyVersion,
+    acceptedAt: guest.privacyConsent?.acceptedAt || new Date().toISOString(),
+    personalizedRecommendations: $("#personalized-recommendations").checked
+  };
+  saveGuest();
+  renderMain();
+  if (required) {
+    accountDialog.close();
+    showToast("Privacy choices saved. Read the game instructions before starting.");
+    continuePendingGame();
+  } else {
+    accountMode = "profile";
+    renderAccountDialog();
+    showToast("Privacy choices saved.");
   }
 }
 
 function continuePendingGame() {
   const gameId = pendingGameId;
   pendingGameId = null;
-  if (gameId && user && hasCurrentPrivacyConsent()) openGame(gameId);
-}
-
-async function signOut() {
-  try {
-    await api("/api/logout", { method: "POST", body: "{}" });
-    user = null;
-    pendingGameId = null;
-    renderAccountButton();
-    renderMain();
-    accountDialog.close();
-    showToast("You’ve signed out. Guest activity stays on this device.");
-  } catch (error) {
-    showToast(error.message, true);
-  }
+  if (gameId && hasCurrentPrivacyConsent()) openGame(gameId);
 }
 
 function createGameMarkup(game) {
@@ -980,14 +861,12 @@ $("#fullscreen-button").addEventListener("click", async () => {
     showToast("Fullscreen is unavailable in this browser.", true);
   }
 });
-$("#account-button").addEventListener("click", () => openAccount(user ? "profile" : "login"));
-$("#profile-shortcut").addEventListener("click", () => openAccount(user ? "profile" : "login"));
+$("#account-button").addEventListener("click", () => openAccount("privacy-settings"));
+$("#profile-shortcut").addEventListener("click", () => openAccount("profile"));
 $("#close-account").addEventListener("click", () => accountDialog.close());
 $("#account-dialog-content").addEventListener("click", (event) => {
-  if (event.target.closest("#logout-button")) void signOut();
   if (event.target.closest("#privacy-settings")) {
-    accountMode = "privacy-settings";
-    renderAccountDialog();
+    openAccount("privacy-settings");
   }
 });
 $("#game-stage").addEventListener("click", (event) => {
@@ -1033,10 +912,9 @@ document.addEventListener("keydown", (event) => {
 async function initialize() {
   loadGuest();
   try {
-    const [catalog, session] = await Promise.all([api("/api/games"), api("/api/me")]);
+    const catalog = await api("/api/games");
     games = catalog.games;
     categories = catalog.categories;
-    user = session.user;
     renderAccountButton();
     renderCategoryNav();
     renderMain();
